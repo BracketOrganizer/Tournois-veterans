@@ -5494,6 +5494,208 @@ window.toggleSound = function(){ _soundEnabled=!_soundEnabled; const btn=documen
 document.addEventListener('DOMContentLoaded', ()=>{
   if(typeof onCfgChange==='function') onCfgChange();
 });
+
+// ══════════════════════════════════════════════════════════
+// INFOS PRATIQUES (accès depuis la page de connexion, l'en-tête et la barre spectateur)
+// Fiche publique 'hub/info' (itinéraire, plan du complexe, parking…) ; modifiable par admin / rôle 'users'.
+// ══════════════════════════════════════════════════════════
+function makeInfo(env){
+  var AC=env.accent||'#166534', DOC=['hub','info'], MAXCHARS=930000, MAXIMG=3, MAXLINKS=5, PER_IMG=280000;
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function okUrl(u){ return /^https?:\/\/\S+$/i.test(String(u||'').trim()); }
+  function linkify(t){ return esc(t).replace(/(https?:\/\/[^\s<]+)/g,function(m){ return '<a href="'+m+'" target="_blank" rel="noopener noreferrer">'+m+'</a>'; }).replace(/\n/g,'<br>'); }
+  function css(){
+    if(document.getElementById('inf-style')) return;
+    var s=document.createElement('style'); s.id='inf-style';
+    s.textContent=
+'.inf-ov{position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.75);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:14px;-webkit-overflow-scrolling:touch}'+
+'.inf-card{background:#fff;color:#1b1b1b;border-radius:16px;width:100%;max-width:640px;padding:18px 16px 20px;box-shadow:0 20px 60px rgba(0,0,0,.5);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;text-align:left}'+
+'.inf-card h2{margin:0 36px 6px 0;font-size:21px;color:'+AC+'}'+
+'.inf-card h3{margin:18px 0 6px;font-size:16px}'+
+'.inf-card p{margin:0 0 10px}'+
+'.inf-x{float:right;border:0;background:#eee;border-radius:50%;width:34px;height:34px;font-size:20px;cursor:pointer;color:#333}'+
+'.inf-muted{color:#666}'+
+'.inf-addr{font-weight:600}'+
+'.inf-btns{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}'+
+'.inf-btn{display:inline-block;padding:11px 14px;border:0;border-radius:11px;background:'+AC+';color:#fff!important;font-weight:700;font-size:14px;text-decoration:none;cursor:pointer;font-family:inherit}'+
+'.inf-btn.inf-sec{background:#e8ebef;color:#222!important}'+
+'.inf-btn:disabled{opacity:.5}'+
+'.inf-text{background:#f6f7f9;border-radius:12px;padding:12px 13px;word-break:break-word}'+
+'.inf-text a,.inf-links a{color:#1a5fb4}'+
+'.inf-plans{display:grid;gap:12px}'+
+'.inf-plans figure{margin:0}'+
+'.inf-plans img{width:100%;height:auto;border:1px solid #d9dde3;border-radius:10px;cursor:zoom-in;display:block}'+
+'.inf-plans figcaption{font-size:13px;color:#555;margin-top:4px}'+
+'.inf-links{padding-left:20px;margin:0}'+
+'.inf-card label{display:block;margin:12px 0 4px;font-size:12px;font-weight:700;color:#444}'+
+'.inf-card input[type=text],.inf-card input[type=url],.inf-card textarea{width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid #c9ccd1;border-radius:8px;font-size:16px;font-family:inherit}'+
+'.inf-card textarea{resize:vertical}'+
+'.inf-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}'+
+'.inf-msg{margin:10px 0 0;font-size:13px;font-weight:600}.inf-msg.err{color:#c0281a}.inf-msg.ok{color:#1a7a3a}'+
+'.inf-edimg{display:flex;gap:8px;align-items:center;margin:8px 0}.inf-edimg img{width:64px;height:48px;object-fit:cover;border-radius:6px;border:1px solid #ccc}.inf-edimg input{flex:1}'+
+'.inf-edlink{display:flex;gap:6px;margin:6px 0}.inf-edlink input{flex:1}'+
+'.inf-del{border:0;background:#f3d6d3;color:#8a1c12;border-radius:8px;padding:8px 10px;cursor:pointer;font-weight:700}'+
+'.inf-lb{position:fixed;inset:0;z-index:2100;background:rgba(0,0,0,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px}'+
+'.inf-lb img{max-width:100%;max-height:82vh;object-fit:contain;border-radius:6px;background:#fff}'+
+'.inf-lb .inf-btns{margin-top:12px}';
+    document.head.appendChild(s);
+  }
+  function overlay(html,onClose){
+    css();
+    var o=document.createElement('div'); o.className='inf-ov'; o.setAttribute('role','dialog'); o.setAttribute('aria-modal','true');
+    o.innerHTML='<div class="inf-card">'+html+'</div>';
+    o._close=function(){ if(o.parentNode) o.parentNode.removeChild(o); if(onClose) try{ onClose(); }catch(e){} };
+    o.addEventListener('click',function(e){ if(e.target===o) o._close(); });
+    document.body.appendChild(o); return o;
+  }
+  if(!window.__infEsc){ window.__infEsc=true; document.addEventListener('keydown',function(e){ if(e.key==='Escape'){ var all=document.querySelectorAll('.inf-lb,.inf-ov'); if(all.length) all[all.length-1].remove(); } }); }
+  async function load(){ var f=await env.getFs(); var s=await f.fs.getDoc(f.fs.doc(f.db,DOC[0],DOC[1])); return s.exists()?s.data():null; }
+  function isEmpty(d){ return !d || !(d.venue||d.address||d.text||d.routeUrl||(d.plans&&d.plans.length)||(d.links&&d.links.length)); }
+  function navButtons(d){
+    var q=encodeURIComponent(String(d.address||'').replace(/\n/g,', ')), out='<div class="inf-btns">';
+    var main=okUrl(d.routeUrl)?d.routeUrl:(d.address?'https://www.google.com/maps/dir/?api=1&destination='+q:'');
+    if(main) out+='<a class="inf-btn" href="'+esc(main)+'" target="_blank" rel="noopener noreferrer">🧭 Itinéraire</a>';
+    if(d.address){
+      out+='<a class="inf-btn inf-sec" href="https://waze.com/ul?q='+q+'&navigate=yes" target="_blank" rel="noopener noreferrer">Waze</a>';
+      out+='<a class="inf-btn inf-sec" href="https://maps.apple.com/?daddr='+q+'" target="_blank" rel="noopener noreferrer">Plans</a>';
+    }
+    return out+'</div>';
+  }
+  function viewHtml(d,err,edit){
+    var h='<button class="inf-x" aria-label="Fermer">×</button><h2>ℹ️ '+esc((d&&d.title)||'Infos pratiques')+'</h2>';
+    if(err){
+      h+='<p class="inf-msg err">Informations indisponibles pour le moment.</p>';
+      if(edit) h+='<p class="inf-muted">'+esc(err.code==='permission-denied'?'Règle Firestore « hub/info » manquante (voir la notice).':(err.message||String(err)))+'</p>';
+    } else if(isEmpty(d)){
+      h+='<p class="inf-muted">Aucune information pour le moment.</p>';
+    } else {
+      if(d.venue) h+='<h3>'+esc(d.venue)+'</h3>';
+      if(d.address) h+='<p class="inf-addr">📍 '+esc(d.address).replace(/\n/g,'<br>')+'</p>';
+      if(d.address||okUrl(d.routeUrl)) h+=navButtons(d);
+      if(d.text) h+='<div class="inf-text">'+linkify(d.text)+'</div>';
+      if(d.plans&&d.plans.length){
+        h+='<h3>🗺️ Plans</h3><div class="inf-plans">'+d.plans.filter(function(p){ return /^data:image\/(jpeg|png|webp);base64,/.test(p.img||''); }).map(function(p,i){ return '<figure><img data-i="'+i+'" src="'+p.img+'" alt="'+esc(p.caption||'Plan')+'">'+(p.caption?'<figcaption>'+esc(p.caption)+'</figcaption>':'')+'</figure>'; }).join('')+'</div>';
+      }
+      var ls=(d.links||[]).filter(function(l){ return okUrl(l.url); });
+      if(ls.length) h+='<h3>🔗 Liens utiles</h3><ul class="inf-links">'+ls.map(function(l){ return '<li><a href="'+esc(l.url)+'" target="_blank" rel="noopener noreferrer">'+esc(l.label||l.url)+'</a></li>'; }).join('')+'</ul>';
+    }
+    if(edit) h+='<div class="inf-row"><button class="inf-btn inf-sec" id="inf-edit">✏️ '+(isEmpty(d)?'Ajouter des informations':'Modifier')+'</button></div>';
+    return h;
+  }
+  function openBlob(dataUrl){
+    try{
+      fetch(dataUrl).then(function(r){ return r.blob(); }).then(function(b){ window.open(URL.createObjectURL(b),'_blank'); });
+    }catch(e){}
+  }
+  function lightbox(src,caption){
+    css(); var lb=document.createElement('div'); lb.className='inf-lb';
+    lb.innerHTML='<img alt="'+esc(caption||'Plan')+'" src="'+src+'"><div class="inf-btns"><button class="inf-btn" id="inf-big">🔍 Ouvrir en grand (zoom)</button><button class="inf-btn inf-sec" id="inf-lbx">Fermer</button></div>';
+    lb.addEventListener('click',function(e){ if(e.target===lb) lb.remove(); });
+    document.body.appendChild(lb);
+    lb.querySelector('#inf-lbx').onclick=function(){ lb.remove(); };
+    lb.querySelector('#inf-big').onclick=function(){ openBlob(src); };
+  }
+  function bindView(o,d,err,edit){
+    o.querySelector('.inf-x').onclick=function(){ o._close(); };
+    [].forEach.call(o.querySelectorAll('.inf-plans img'),function(im){ im.onclick=function(){ lightbox(im.getAttribute('src'),im.getAttribute('alt')); }; });
+    var b=o.querySelector('#inf-edit'); if(b) b.onclick=function(){ openEditor(o,d); };
+  }
+  function renderView(o,d,err,edit){ o.querySelector('.inf-card').innerHTML=viewHtml(d,err,edit); bindView(o,d,err,edit); }
+  function compress(file){
+    return new Promise(function(res,rej){
+      var r=new FileReader();
+      r.onerror=function(){ rej(new Error('Lecture du fichier impossible')); };
+      r.onload=function(){
+        var img=new Image();
+        img.onerror=function(){ rej(new Error('Image illisible (formats acceptés : JPG, PNG, WebP)')); };
+        img.onload=function(){
+          var steps=[[1500,.78],[1300,.7],[1100,.62],[950,.55],[800,.5]], out='';
+          for(var i=0;i<steps.length;i++){
+            var k=Math.min(1,steps[i][0]/Math.max(img.width,img.height)), c=document.createElement('canvas');
+            c.width=Math.max(1,Math.round(img.width*k)); c.height=Math.max(1,Math.round(img.height*k));
+            var x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height); x.drawImage(img,0,0,c.width,c.height);
+            out=c.toDataURL('image/jpeg',steps[i][1]); if(out.length<=PER_IMG) break;
+          }
+          if(out.length>PER_IMG*1.15) rej(new Error('Image trop lourde même après compression : utilisez une image plus petite.')); else res(out);
+        };
+        img.src=r.result;
+      };
+      r.readAsDataURL(file);
+    });
+  }
+  function openEditor(o,d){
+    d=d||{}; var plans=(d.plans||[]).slice(), links=(d.links||[]).slice();
+    function html(){
+      return '<button class="inf-x" aria-label="Fermer">×</button><h2>✏️ Modifier les infos pratiques</h2>'+
+      '<label for="inf-t">Titre</label><input id="inf-t" type="text" value="'+esc(d.title||'Infos pratiques')+'">'+
+      '<label for="inf-v">Nom du complexe sportif</label><input id="inf-v" type="text" value="'+esc(d.venue||'')+'">'+
+      '<label for="inf-a">Adresse (sert à calculer l\u2019itinéraire)</label><textarea id="inf-a" rows="2">'+esc(d.address||'')+'</textarea>'+
+      '<label for="inf-r">Lien d\u2019itinéraire personnalisé (facultatif, remplace Google Maps)</label><input id="inf-r" type="url" placeholder="https://…" value="'+esc(d.routeUrl||'')+'">'+
+      '<label for="inf-x">Informations (accès, parking, restauration, vestiaires, contacts…)</label><textarea id="inf-x" rows="8">'+esc(d.text||'')+'</textarea>'+
+      '<label>Plans / images (max '+MAXIMG+')</label><div id="inf-imgs"></div>'+
+      '<div class="inf-row"><input id="inf-f" type="file" accept="image/*" multiple style="display:none"><button class="inf-btn inf-sec" id="inf-add" type="button">📷 Ajouter une image</button></div>'+
+      '<label>Liens utiles (max '+MAXLINKS+')</label><div id="inf-lks"></div>'+
+      '<div class="inf-row"><button class="inf-btn inf-sec" id="inf-addl" type="button">+ Ajouter un lien</button></div>'+
+      '<div class="inf-msg" id="inf-m" role="status"></div>'+
+      '<div class="inf-row"><button class="inf-btn" id="inf-save">Enregistrer</button><button class="inf-btn inf-sec" id="inf-cancel">Annuler</button></div>';
+    }
+    var card=o.querySelector('.inf-card'); card.innerHTML=html();
+    var msg=function(t,c){ var m=card.querySelector('#inf-m'); m.textContent=t; m.className='inf-msg '+(c||''); };
+    function drawImgs(){
+      var w=card.querySelector('#inf-imgs');
+      w.innerHTML=plans.map(function(p,i){ return '<div class="inf-edimg"><img src="'+p.img+'" alt=""><input type="text" data-cap="'+i+'" placeholder="Légende (ex : Plan du complexe)" value="'+esc(p.caption||'')+'"><button class="inf-del" data-del="'+i+'" type="button" aria-label="Supprimer">✕</button></div>'; }).join('')||'<p class="inf-muted">Aucune image.</p>';
+      [].forEach.call(w.querySelectorAll('[data-cap]'),function(inp){ inp.oninput=function(){ plans[+inp.getAttribute('data-cap')].caption=inp.value; }; });
+      [].forEach.call(w.querySelectorAll('[data-del]'),function(b){ b.onclick=function(){ plans.splice(+b.getAttribute('data-del'),1); drawImgs(); }; });
+      card.querySelector('#inf-add').style.display=plans.length>=MAXIMG?'none':'';
+    }
+    function drawLinks(){
+      var w=card.querySelector('#inf-lks');
+      w.innerHTML=links.map(function(l,i){ return '<div class="inf-edlink"><input type="text" data-ll="'+i+'" placeholder="Texte du lien" value="'+esc(l.label||'')+'"><input type="url" data-lu="'+i+'" placeholder="https://…" value="'+esc(l.url||'')+'"><button class="inf-del" data-dl="'+i+'" type="button" aria-label="Supprimer">✕</button></div>'; }).join('');
+      [].forEach.call(w.querySelectorAll('[data-ll]'),function(inp){ inp.oninput=function(){ links[+inp.getAttribute('data-ll')].label=inp.value; }; });
+      [].forEach.call(w.querySelectorAll('[data-lu]'),function(inp){ inp.oninput=function(){ links[+inp.getAttribute('data-lu')].url=inp.value; }; });
+      [].forEach.call(w.querySelectorAll('[data-dl]'),function(b){ b.onclick=function(){ links.splice(+b.getAttribute('data-dl'),1); drawLinks(); }; });
+      card.querySelector('#inf-addl').style.display=links.length>=MAXLINKS?'none':'';
+    }
+    drawImgs(); drawLinks();
+    card.querySelector('.inf-x').onclick=function(){ o._close(); };
+    card.querySelector('#inf-cancel').onclick=function(){ renderView(o,d,null,true); };
+    card.querySelector('#inf-add').onclick=function(){ card.querySelector('#inf-f').click(); };
+    card.querySelector('#inf-addl').onclick=function(){ links.push({label:'',url:''}); drawLinks(); };
+    card.querySelector('#inf-f').onchange=async function(){
+      var files=[].slice.call(this.files||[]); this.value='';
+      for(var i=0;i<files.length && plans.length<MAXIMG;i++){
+        try{ msg('Compression de l\u2019image…',''); plans.push({caption:'',img:await compress(files[i])}); drawImgs(); msg('',''); }
+        catch(e){ msg(e.message||'Image refusée','err'); }
+      }
+    };
+    card.querySelector('#inf-save').onclick=async function(){
+      var g=function(id){ return (card.querySelector('#'+id).value||'').trim(); };
+      var route=g('inf-r');
+      if(route && !okUrl(route)){ msg('Le lien d\u2019itinéraire doit commencer par http:// ou https://','err'); return; }
+      var ls=links.map(function(l){ return {label:String(l.label||'').trim(),url:String(l.url||'').trim()}; }).filter(function(l){ return l.label||l.url; });
+      for(var i=0;i<ls.length;i++){ if(!okUrl(ls[i].url)){ msg('Chaque lien doit commencer par http:// ou https://','err'); return; } }
+      var data={title:g('inf-t')||'Infos pratiques',venue:g('inf-v'),address:g('inf-a'),routeUrl:route,text:(card.querySelector('#inf-x').value||'').trim(),
+        plans:plans.map(function(p){ return {caption:String(p.caption||'').trim(),img:p.img}; }),links:ls,updatedAt:Date.now()};
+      if(JSON.stringify(data).length>MAXCHARS){ msg('Trop volumineux : retirez une image ou utilisez des images plus petites.','err'); return; }
+      var btn=this; btn.disabled=true; msg('Enregistrement…','');
+      try{
+        var f=await env.getFs(); await f.fs.setDoc(f.fs.doc(f.db,DOC[0],DOC[1]),data);
+        renderView(o,data,null,true);
+      }catch(e){ btn.disabled=false; msg(e&&e.code==='permission-denied'?'Écriture refusée : règle Firestore « hub/info » à ajouter (voir la notice).':('Erreur : '+(e&&e.message||e)),'err'); }
+    };
+  }
+  async function open(){
+    var o=overlay('<button class="inf-x" aria-label="Fermer">×</button><p class="inf-muted">Chargement…</p>');
+    o.querySelector('.inf-x').onclick=function(){ o._close(); };
+    var d=null, err=null, edit=false;
+    try{ d=await load(); }catch(e){ err=e; }
+    try{ edit=!!(await env.canEdit()); }catch(e){}
+    renderView(o,d,err,edit);
+  }
+  return { open:open };
+}
+
+window.openInfo = makeInfo({ getFs: async()=>({ db:db, fs:{ doc:doc, getDoc:getDoc, setDoc:setDoc } }), canEdit: async()=>{ try{ return !!isAdmin(); }catch(e){ return false; } }, accent:'#c1440e' }).open;
 </script>
 
 <style>
@@ -5879,6 +6081,7 @@ input[type=date]{ width:100%;padding:9px 12px;background:var(--s2);border:1.5px 
           📺 ÉCRAN
         </button>
       </div>
+      <button onclick="openInfo()" style="width:100%;margin-top:8px;padding:13px 8px;background:rgba(255,255,255,.10);border:1.5px solid rgba(255,200,150,.3);color:#ffdcb8;border-radius:10px;font-family:'Oswald',sans-serif;font-size:15px;letter-spacing:.6px;cursor:pointer">ℹ️ INFOS PRATIQUES</button>
     </div>
 
     <!-- ══ ZONE INSCRIPTION ÉQUIPE ══ -->
@@ -5986,6 +6189,7 @@ input[type=date]{ width:100%;padding:9px 12px;background:var(--s2);border:1.5px 
   <div class="hdr-user" id="hdrUserName"></div>
   <div class="hdr-r" id="hdrDesktopBtns">
     <button class="hdr-btn" id="ruleBtn" onclick="toggleRules()">📋 Règlement</button>
+    <button class="hdr-btn" id="infoBtn" onclick="openInfo()">ℹ️ Infos</button>
     <button class="hdr-btn" id="liveBtn" data-role="scorer" onclick="goToLive()" style="display:none">📺 Live</button>
     <button class="hdr-btn" id="tvBtn" data-role="scorer" onclick="goTo('TV')" style="display:none">📺 Écran</button>
     <button class="hdr-btn" id="adminBtn" data-role="admin" onclick="toggleAdminPanel()" style="display:none">👑 Admin<span class="adm-badge"></span></button>
@@ -6000,6 +6204,7 @@ input[type=date]{ width:100%;padding:9px 12px;background:var(--s2);border:1.5px 
 <div class="hdr-drawer-overlay" id="menuOverlay" onclick="closeMobileMenu()"></div>
 <nav class="hdr-drawer" id="mobileDrawer">
   <button class="hdr-drawer-btn" id="drawerRuleBtn" onclick="toggleRules();closeMobileMenu()">📋 Règlement</button>
+    <button class="hdr-drawer-btn" id="drawerInfoBtn" onclick="openInfo();closeMobileMenu()">ℹ️ Infos pratiques</button>
   <button class="hdr-drawer-btn" id="drawerLiveBtn" data-role="scorer" onclick="goToLive()" style="display:none">📺 Live</button>
   <button class="hdr-drawer-btn" id="drawerTvBtn" data-role="scorer" onclick="goTo('TV');closeMobileMenu()" style="display:none">📺 Écran</button>
   <button class="hdr-drawer-btn" id="drawerAdminBtn" data-role="admin" onclick="toggleAdminPanel();closeMobileMenu()" style="display:none">👑 Admin<span class="adm-badge"></span></button>
@@ -6131,6 +6336,7 @@ input[type=date]{ width:100%;padding:9px 12px;background:var(--s2);border:1.5px 
   <button class="spec-nav-btn" onclick="spectatorGoLive('T')">👥 Équipes</button>
   <button class="spec-nav-btn" data-target="TV" onclick="spectatorGoLive('TV')">📺 Écran</button>
   <button class="spec-nav-btn" onclick="toggleRules()">📋 Règlement</button>
+    <button class="spec-nav-btn" onclick="openInfo()">ℹ️ Infos</button>
   <button class="spec-nav-btn" onclick="logout()" style="margin-left:auto;color:var(--red)">🔑 Connexion Staff</button>
 </nav>
 
