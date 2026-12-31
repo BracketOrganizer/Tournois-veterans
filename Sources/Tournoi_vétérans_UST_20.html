@@ -26,7 +26,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword,
          createUserWithEmailAndPassword, signInWithPopup, GoogleAuthProvider,
          signOut, updateProfile, sendPasswordResetEmail }   from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, collection,
-         addDoc, updateDoc, serverTimestamp, query, orderBy, where }
+         addDoc, updateDoc, serverTimestamp, query, orderBy, where, writeBatch }
                                     from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
 const firebaseConfig = {
@@ -610,7 +610,13 @@ function subscribeToTournament(){
     if(!snap.exists()) return;
     const data=snap.data();
     if(data.cfg){ ST.cfg = data.cfg; updateRulesDyn(); if(ST.cfg.refereesEnabled && ST.cfg.teamRefereeingEnabled) ST.cfg.teamRefereeingEnabled = false; } // anciennes configs : jamais les deux à la fois
-    if(data.teams)           ST.teams           = data.teams;
+    if(data.teams){
+      // anciennes données : déplace une fois les contacts hors du document public
+      if(isAdmin() && !_contactsMigrated && !snap.metadata.hasPendingWrites && data.teams.some(t=>CONTACT_KEYS.some(f=>f in t))){
+        _contactsMigrated = true; saveTournament({ teams: data.teams });
+      }
+      ST.teams = data.teams.map(cleanTeam); applyContacts(); watchContacts();
+    }
     if(data.pools)           ST.pools           = data.pools;
     if(data.poolSchedule)    ST.poolSchedule    = data.poolSchedule;
     ST.poolTabSlot      = data.poolTabSlot || null;
@@ -650,6 +656,18 @@ function subscribeToTournament(){
   });
 }
 let unsubMessages = null, TV_MESSAGES = [];
+const CONTACT_KEYS = ['respNom','respTel','respEmail'];
+let CONTACTS = {}, unsubContacts = null, _contactsMigrated = false;
+// neutralise tout code HTML dans les textes saisis
+const cleanText = v => typeof v==='string' ? v.replace(/</g,'‹').replace(/>/g,'›').replace(/"/g,'”') : v;
+function cleanTeam(t){ const o={}; for(const k in t) o[k] = k==='id' ? t[k] : cleanText(t[k]); return o; }
+function applyContacts(){ if(!isAdmin()){ CONTACTS={}; return; } ST.teams.forEach(t=>Object.assign(t, cleanTeam(CONTACTS[t.id]||{}))); }
+function watchContacts(){
+  if(unsubContacts || !isAdmin()) return;
+  unsubContacts = onSnapshot(doc(db,'foottournoi20_contacts','list'), snap=>{
+    CONTACTS = (snap.data()||{}).byId || {}; applyContacts(); refreshCurrentPage();
+  }, e=>{ console.warn('contacts', e); unsubContacts = null; });
+}
 function subscribeToMessages(){
   if(unsubMessages){ unsubMessages(); unsubMessages=null; }
   unsubMessages = onSnapshot(collection(db,'foottournoi20_messages'), (snap)=>{
@@ -661,7 +679,20 @@ function subscribeToMessages(){
 async function saveTournament(partial){
   if(!isAdmin() && !isScorer()) return;
   try {
-    await setDoc(doc(db,'foottournoi20','current'), { ...partial, updatedAt: serverTimestamp() }, { merge:true });
+    const batch = writeBatch(db), out = { ...partial, updatedAt: serverTimestamp() };
+    if(partial.teams){
+      const byId = {};
+      out.teams = partial.teams.map(t=>{ const c={...t}, k={};
+        CONTACT_KEYS.forEach(f=>{ if(f in c){ k[f]=c[f]||''; delete c[f]; } });
+        if(Object.keys(k).length) byId[c.id]=k; return c; });
+      const ref = doc(db,'foottournoi20_contacts','list');
+      if(isAdmin()){
+        if(!partial.teams.length) batch.delete(ref);
+        else if(Object.keys(byId).length) batch.set(ref, { byId }, { merge:true });
+      }
+    }
+    batch.set(doc(db,'foottournoi20','current'), out, { merge:true });
+    await batch.commit();
     // 'current' devient illisible pour un visiteur non connecté dès que
     // liveOpen=false (règle Firestore). On duplique donc liveOpen et l'état
     // des inscriptions dans foottournoi20/status, document toujours lisible
@@ -681,6 +712,37 @@ async function saveTournament(partial){
   catch(e){ console.error('saveTournament', e); alert('Erreur de sauvegarde : '+e.message); }
 }
 function refreshCurrentPage(){
+  const id = (document.activeElement||{}).id || '';
+  renderCurrentPage();
+  if(/^s[co]_/.test(id)){ const e=document.getElementById(id); if(e && e!==document.activeElement){ e.onfocus=null; e.focus(); } }
+  checkMissing();
+}
+// Alerte organisateur / scoreur : résultats oubliés et perte de réseau
+function checkMissing(){
+  let box = document.getElementById('missingBox');
+  if(!box){ box=document.createElement('div'); box.id='missingBox';
+    box.style.cssText='position:fixed;left:8px;right:8px;bottom:8px;z-index:900;padding:8px 12px;border-radius:8px;background:#b45309;color:#fff;font-size:13px;max-height:30vh;overflow:auto';
+    box.onclick=()=>{ box.dataset.off=box.dataset.sig; box.style.display='none'; };
+    document.body.appendChild(box); }
+  const msg=[];
+  if(isScorer() && ST.page!=='TV'){
+    if(!navigator.onLine) msg.push('📡 Hors ligne : ne rechargez pas la page, des scores pourraient être perdus.');
+    const pools = ST.phase==='pools';
+    const list = ((pools ? ST.poolSchedule : ST.groupSchedule)||[]).map(m=>{
+      const t = pools ? m : getBracketMatchTeams(m), r = pools ? getPoolResult(m.matchId) : getGroupResult(m.matchId);
+      return { slot:m.slot, time:m.time, court:m.court, aId:t.a, bId:t.b, m, done:(r.ga!==''&&r.gb!=='') };
+    });
+    const last = Math.max(-1, ...list.filter(m=>m.done).map(m=>m.slot));
+    const miss = list.filter(m=>(!m.done && m.slot<last) || (!pools && m.done && !bracketWinner(m.m)));
+    if(miss.length) msg.push('⚠️ Résultat manquant : '+miss.map(m=>`${m.time} T${m.court} (${tName(m.aId)} – ${tName(m.bId)})`).join(' ; '));
+  }
+  box.dataset.sig = msg.join('|');
+  box.innerHTML = msg.join('<br>')+' ✕';
+  box.style.display = msg.length && box.dataset.off!==box.dataset.sig ? 'block' : 'none';
+}
+window.addEventListener('online', checkMissing);
+window.addEventListener('offline', checkMissing);
+function renderCurrentPage(){
   if(ST.page===2) renderTeamsPage();
   if(ST.page===3) renderPlanningPreview();
   if(ST.page===4) renderTournamentPage();
@@ -767,6 +829,8 @@ async function saveRoster(teamId, players, referees){
 // ══════════════════════════════════════════════════════════
 window.drawPools = function(){
   if(!isAdmin()) return;
+  if(ST.poolSchedule.length){ alert('Tirage bloqué : le calendrier existe déjà. Utilisez « Nouveau tournoi » pour repartir de zéro.'); return; }
+  if(ST.pools.A.length && !confirm('Refaire le tirage des poules ?')) return;
   const n = ST.cfg.n||20;
   const teams = ST.teams.slice(0,n);
   if(teams.length < 8){ alert('Il faut au moins 8 équipes pour former 4 poules.'); return; }
@@ -1270,7 +1334,7 @@ window.buildGroups = function(){
 window.resetAllResults = async function(){
   if(!isAdmin()) return;
   if(!confirm('Réinitialiser TOUS les scores (Phase 1 + Phase 2) ? Cette action est irréversible.')) return;
-  ST.results = {};
+  ST.results = {}; Object.keys(DIRTY).forEach(k=>delete DIRTY[k]);
   await saveTournament({ results: {} });
   refreshCurrentPage();
 };
@@ -3570,6 +3634,8 @@ window.clearTeams = async function(){
 };
 window.autoFillTeams = async function(){
   if(!isAdmin()) return;
+  if(ST.poolSchedule.length){ alert('Remplissage de test bloqué : le tournoi est lancé.'); return; }
+  if(!confirm('Remplissage de TEST : remplacer les équipes par des équipes fictives ?')) return;
   const n = 20;
   const villes = ['Nantes','Rennes','Angers','Le Mans','Laval','Cholet','La Roche','Saint-Nazaire'];
   const entreprises = ['Atlantic SA','TechnoSoft','BTP Ouest','Logistique Plus','MécaPro','Énergie Verte','DataCorp','AgriFoods','BâtiPro','Transport Express','Numérique+','GreenBuild'];
@@ -4114,6 +4180,7 @@ function renderGroupStandingsPanel(){
 }
 
 // ── Carte de match (saisie score) ────────────────────────
+const DIRTY = {}; // saisies pas encore enregistrées, conservées si l'écran se redessine
 const _scoreDebounce = {}; // { 'type_matchId': timeoutId }
 function matchCardHTML(type, matchId, aId, bId, r, subtitle, court, time, needsShootout){
   const aName = aId?tName(aId):'<em>à déterminer</em>';
@@ -4142,9 +4209,9 @@ function matchCardHTML(type, matchId, aId, bId, r, subtitle, court, time, needsS
     shootoutHTML = `<div style="margin-top:6px;padding:6px 10px;background:var(--ylw-bg);border-radius:6px;font-size:11px">
       ⚽ <strong>Égalité — Tirs au but requis</strong> <span style="color:var(--muted)">(ne compte pas au classement, désigne juste le vainqueur)</span>
       ${canEdit?`<div style="display:flex;gap:6px;align-items:center;margin-top:4px">
-        <input type="number" min="0" max="20" value="${so.ga??''}" style="width:50px" id="so_a_${matchId}" title="Tirs au but équipe A" aria-label="Tirs au but équipe A" onfocus="this.select()" oninput="scheduleAutoSaveShootout('${type}',${matchId})">
+        <input type="number" min="0" max="20" value="${DIRTY[`so_a_${matchId}`]??so.ga??''}" style="width:50px" id="so_a_${matchId}" title="Tirs au but équipe A" aria-label="Tirs au but équipe A" onfocus="this.select()" oninput="scheduleAutoSaveShootout('${type}',${matchId})">
         <span>–</span>
-        <input type="number" min="0" max="20" value="${so.gb??''}" style="width:50px" id="so_b_${matchId}" title="Tirs au but équipe B" aria-label="Tirs au but équipe B" onfocus="this.select()" oninput="scheduleAutoSaveShootout('${type}',${matchId})">
+        <input type="number" min="0" max="20" value="${DIRTY[`so_b_${matchId}`]??so.gb??''}" style="width:50px" id="so_b_${matchId}" title="Tirs au but équipe B" aria-label="Tirs au but équipe B" onfocus="this.select()" oninput="scheduleAutoSaveShootout('${type}',${matchId})">
         <span id="so_status_${matchId}" style="font-size:10px;color:var(--muted)"></span>
       </div>`:(so.ga!=null?`<strong>${so.ga} – ${so.gb}</strong> T.A.B.`:'En attente de saisie')}
     </div>`;
@@ -4159,9 +4226,9 @@ function matchCardHTML(type, matchId, aId, bId, r, subtitle, court, time, needsS
     <div style="display:flex;align-items:center;gap:10px">
       <div style="flex:1;font-weight:700">${aName}</div>
       ${canEdit ? `
-        <input type="number" min="0" max="50" value="${r.ga}" style="width:50px;text-align:center" id="sc_a_${type}_${matchId}" title="Score équipe A" aria-label="Score équipe A" onfocus="this.select()" oninput="scheduleAutoSaveScore('${type}',${matchId})">
+        <input type="number" min="0" max="50" value="${DIRTY[`sc_a_${type}_${matchId}`]??r.ga}" style="width:50px;text-align:center" id="sc_a_${type}_${matchId}" title="Score équipe A" aria-label="Score équipe A" onfocus="this.select()" oninput="scheduleAutoSaveScore('${type}',${matchId})">
         <span>–</span>
-        <input type="number" min="0" max="50" value="${r.gb}" style="width:50px;text-align:center" id="sc_b_${type}_${matchId}" title="Score équipe B" aria-label="Score équipe B" onfocus="this.select()" oninput="scheduleAutoSaveScore('${type}',${matchId})">
+        <input type="number" min="0" max="50" value="${DIRTY[`sc_b_${type}_${matchId}`]??r.gb}" style="width:50px;text-align:center" id="sc_b_${type}_${matchId}" title="Score équipe B" aria-label="Score équipe B" onfocus="this.select()" oninput="scheduleAutoSaveScore('${type}',${matchId})">
       ` : `<div style="font-family:'Oswald',sans-serif;font-size:18px">${done?`${r.ga} – ${r.gb}`:'–'}</div>`}
       <div style="flex:1;text-align:right;font-weight:700">${bName}</div>
     </div>
@@ -4177,11 +4244,12 @@ window.scheduleAutoSaveScore = function(type, matchId){
   clearTimeout(_scoreDebounce[key]);
   const statusEl = document.getElementById(`sc_status_${type}_${matchId}`);
   if(statusEl) statusEl.textContent='…';
+  [`sc_a_${type}_${matchId}`,`sc_b_${type}_${matchId}`].forEach(id=>{ const e=document.getElementById(id); if(e) DIRTY[id]=e.value; });
   _scoreDebounce[key] = setTimeout(async ()=>{
-    const aEl=document.getElementById(`sc_a_${type}_${matchId}`), bEl=document.getElementById(`sc_b_${type}_${matchId}`);
-    if(!aEl||!bEl) return;
-    const ga=aEl.value, gb=bEl.value;
+    const ida=`sc_a_${type}_${matchId}`, idb=`sc_b_${type}_${matchId}`;
+    const ga=DIRTY[ida]??'', gb=DIRTY[idb]??'';
     if(ga===''||gb===''){ if(statusEl) statusEl.textContent=''; return; }
+    delete DIRTY[ida]; delete DIRTY[idb];
     if(type==='pool') await setPoolResult(matchId, +ga, +gb);
     else await setGroupResult(matchId, +ga, +gb);
     if(statusEl) statusEl.textContent='✓ Enregistré';
@@ -4194,12 +4262,13 @@ window.scheduleAutoSaveShootout = function(type, matchId){
   clearTimeout(_scoreDebounce[key]);
   const statusEl = document.getElementById(`so_status_${matchId}`);
   if(statusEl) statusEl.textContent='…';
+  [`so_a_${matchId}`,`so_b_${matchId}`].forEach(id=>{ const e=document.getElementById(id); if(e) DIRTY[id]=e.value; });
   _scoreDebounce[key] = setTimeout(async ()=>{
-    const aEl=document.getElementById(`so_a_${matchId}`), bEl=document.getElementById(`so_b_${matchId}`);
-    if(!aEl||!bEl) return;
-    const ga=aEl.value, gb=bEl.value;
+    const ida=`so_a_${matchId}`, idb=`so_b_${matchId}`;
+    const ga=DIRTY[ida]??'', gb=DIRTY[idb]??'';
     if(ga===''||gb===''){ if(statusEl) statusEl.textContent=''; return; }
     if(+ga===+gb){ if(statusEl){ statusEl.textContent='⚠ Il faut un vainqueur (scores différents)'; statusEl.style.color='var(--red)'; } return; }
+    delete DIRTY[ida]; delete DIRTY[idb];
     if(type==='pool') await setPoolShootout(matchId, { ga:+ga, gb:+gb });
     else await setGroupShootout(matchId, { ga:+ga, gb:+gb });
     if(statusEl){ statusEl.style.color='var(--muted)'; statusEl.textContent='✓ Enregistré'; }
@@ -4271,14 +4340,29 @@ function saveTVSettings(patch){
   return next;
 }
 
+let _wakeLock = null;
+async function keepAwake(){
+  try { if(navigator.wakeLock && (!_wakeLock || _wakeLock.released)) _wakeLock = await navigator.wakeLock.request('screen'); } catch(e){ console.warn('wakeLock', e); }
+}
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && ST.page==='TV') keepAwake(); });
+function showSoundButton(){
+  if(document.getElementById('tvSoundBtn') || (_AC && _AC.state==='running')) return;
+  const b=document.createElement('button'); b.id='tvSoundBtn'; b.textContent='🔊 Cliquer pour activer et tester le son';
+  b.style.cssText='position:fixed;right:16px;bottom:16px;z-index:999;padding:14px 20px;font-size:18px;border-radius:10px;border:0;background:#facc15;color:#111';
+  b.onclick=()=>{ _unlockAudio(); _playWarn30(); keepAwake(); b.remove(); };
+  document.body.appendChild(b);
+}
 function startTVCycle(){
   stopTVCycle();
+  keepAwake(); setTimeout(showSoundButton, 0);
   tvScreenIndex = 0;
   tvLastRenderedKey = null; // on force un "vrai changement d'écran" au tout premier rendu de cette session
   tvClockIv = setInterval(updateTVClock, 1000);
   updateTVClock();
 }
 function stopTVCycle(){
+  if(_wakeLock){ _wakeLock.release().catch(()=>{}); _wakeLock=null; }
+  const sb=document.getElementById('tvSoundBtn'); if(sb) sb.remove();
   if(tvCycleIv){ clearTimeout(tvCycleIv); tvCycleIv=null; }
   if(tvClockIv){ clearInterval(tvClockIv); tvClockIv=null; }
   stopTVAutoScroll();
@@ -4626,7 +4710,10 @@ const TV_MAX_MATCHES = 12; // écran TV : nombre maximum de matchs « à venir �
 function tvCurrentSlot(list, preferred){
   const pend = list.filter(m=>!m.done);
   if(!pend.length) return null;
-  const minPend = Math.min(...pend.map(m=>m.slot));
+  // un score oublié ne bloque plus : on suit le créneau le plus avancé qui a des scores
+  const started = Math.max(-1, ...list.filter(m=>m.done).map(m=>m.slot));
+  const ahead = pend.filter(m=>m.slot>=started);
+  const minPend = Math.min(...(ahead.length?ahead:pend).map(m=>m.slot));
   if(typeof preferred==='number' && preferred>=minPend && pend.some(m=>m.slot===preferred)) return preferred;
   return minPend;
 }
@@ -4637,7 +4724,7 @@ function tvSplitLiveNext(list, preferred){
   const cur = tvCurrentSlot(list, preferred);
   if(cur===null) return { live:[], next:[], hidden:0 };
   const live = list.filter(m=>m.slot===cur);
-  const pend = list.filter(m=>!m.done && m.slot!==cur);
+  const pend = list.filter(m=>!m.done && m.slot>cur);
   const slots = [...new Set(pend.map(m=>m.slot))].sort((a,b)=>a-b);
   const next = [];
   for(const sl of slots){
@@ -4685,6 +4772,7 @@ function getTVScreens(){
 function tvAreGroupRoundsDone(rounds){
   const matches = (ST.groupSchedule||[]).filter(m=>rounds.includes(m.round));
   if(!matches.length) return true;
+  if(rounds.includes('semi1') && (ST.groupSchedule||[]).some(m=>(m.round==='final'||m.round==='petite') && getGroupResult(m.matchId).ga!=='')) return true;
   return matches.every(m=>{ const r=getGroupResult(m.matchId); return r.ga!==''&&r.gb!==''; });
 }
 // Applique le filtre du réglage "Affichage" (Résultats / Classement / Alterné)
