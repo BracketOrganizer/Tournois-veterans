@@ -827,7 +827,7 @@ function refreshCurrentPage(){
 function checkMissing(){
   let box = document.getElementById('missingBox');
   if(!box){ box=document.createElement('div'); box.id='missingBox';
-    box.style.cssText='position:fixed;left:8px;right:8px;bottom:8px;z-index:900;padding:8px 12px;border-radius:8px;background:#b45309;color:#fff;font-size:13px;max-height:30vh;overflow:auto';
+    box.style.cssText='position:fixed;left:8px;right:8px;top:8px;z-index:900;padding:8px 12px;border-radius:8px;background:#c0281a;color:#fff;font-size:16px;font-weight:700;border:3px solid #fff;box-shadow:0 4px 18px rgba(0,0,0,.5);max-height:30vh;overflow:auto';
     box.onclick=()=>{ box.dataset.off=box.dataset.sig; box.style.display='none'; };
     document.body.appendChild(box); }
   const msg=[];
@@ -835,13 +835,24 @@ function checkMissing(){
     if(!navigator.onLine) msg.push('📡 Hors ligne : ne rechargez pas la page, des scores pourraient être perdus.');
     const list = tvAllMatchesFlat().filter(m=>m.type===(ST.phase==='pools'?'pool':'group'));
     const last = Math.max(-1, ...list.filter(m=>m.done).map(m=>m.slot));
-    const miss = list.filter(m=>(!m.done && m.slot<last) || (m.type==='group' && m.done && +m.r.ga===+m.r.gb && m.r.shootout?.ga==null && groupMatchNeedsShootout(m.id)));
-    if(miss.length) msg.push('⚠️ Résultat manquant : '+miss.map(m=>`${m.time} T${m.court} (${tName(m.aId)} – ${tName(m.bId)})`).join(' ; '));
+    const miss = list.filter(m=>(!m.done && (m.slot<last || nextStarted(m, list))) || (m.type==='group' && m.done && +m.r.ga===+m.r.gb && m.r.shootout?.ga==null && groupMatchNeedsShootout(m.id)));
+    if(miss.length) msg.push('🚨 OUBLI DE SCORE : '+miss.map(m=>`${m.time} T${m.court} (${tName(m.aId)} – ${tName(m.bId)})`).join(' ; '));
   }
   box.dataset.sig = msg.join('|');
   box.innerHTML = msg.join('<br>')+' ✕';
   box.style.display = msg.length && box.dataset.off!==box.dataset.sig ? 'block' : 'none';
 }
+// le chrono d'un nouveau match a été lancé après la saisie d'un autre score du même créneau
+function nextStarted(m, list){
+  const at = list.filter(x=>x.slot===m.slot && x.done).map(x=>{
+    const id = x.id ?? x.m.matchId;
+    const r = (ST.phase==='pools' ? ST.results['pool-'+id] : ST.results['group-'+id]||ST.results['bracket-'+id]) || {};
+    return r.at;
+  }).filter(Boolean);
+  const t = tmrGet(ST.timers.mode==='perCourt' ? String(m.court) : 'all');
+  return !!(at.length && t && t.m==='match' && t.go > Math.min(...at));
+}
+setInterval(checkMissing, 5000);
 window.addEventListener('online', checkMissing);
 window.addEventListener('offline', checkMissing);
 function renderCurrentPage(){
@@ -1224,7 +1235,7 @@ window.setPhaseResult = async function(resultPrefix, matchId, ga, gb){
   if(!isScorer()) return;
   const key = resultPrefix+'-'+matchId;
   const current = ST.results[key] || {};
-  const results = { ...ST.results, [key]: { ...current, ga, gb } };
+  const results = { ...ST.results, [key]: { ...current, ga, gb, at: Date.now() } };
   ST.results = results;
   await saveTournament({ results: { [key]: results[key] } }); // uniquement CE match (évite d'écraser les autres scorers)
 };
@@ -5432,7 +5443,7 @@ function applyTimersObj(tm){
 function tmrApply(t, action, mode, now){
   if(action==='start'){
     const secs = (mode==='match' ? currentMatchDuration() : (ST.cfg.tt||4)) * 60;
-    return { m:mode, dur:secs, st:'run', end:now+secs*1000, rem:secs };
+    return { m:mode, dur:secs, go:now, st:'run', end:now+secs*1000, rem:secs };
   }
   if(action==='pause'){
     if(!t || t.st!=='run') return t;
