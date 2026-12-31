@@ -2,7 +2,7 @@
 """Génère index.html « Tournoi Vétérans UST » (menu 12/16/20/24) à partir des 4 fichiers sources.
 Usage : python3 build_veterans.py   (les 4 fichiers vétérans dans le même dossier)"""
 import re, sys, json, os
-SRC = {12:'Tournoi_Veterans_12.html', 16:'Tournoi_vétérans_UST_16.html', 20:'Tournoi_vétérans_UST_20.html', 24:'Tournoi_vétérans_UST_24.html'}
+SRC = {12:'Tournoi_vétérans_UST_10-12.html', 16:'Tournoi_vétérans_UST_16.html', 20:'Tournoi_vétérans_UST_20.html', 24:'Tournoi_vétérans_UST_24.html'}
 OUT = 'index.html'   # page d'accueil du dépôt (GitHub Pages)
 
 import unicodedata
