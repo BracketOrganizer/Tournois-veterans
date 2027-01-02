@@ -623,8 +623,10 @@ TEMPLATE = r'''<!DOCTYPE html>
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:none;align-items:center;justify-content:center;padding:24px;font-family:'Segoe UI',system-ui,sans-serif;color:#fff;background:radial-gradient(ellipse at 50% 0%,#c1440e 0%,#7a2a08 55%,#2a1204 100%)}
 .box{width:100%;max-width:460px;text-align:center}
-.logo{display:block;width:150px;height:auto;aspect-ratio:800/1082;margin:0 auto 14px;filter:drop-shadow(0 8px 18px rgba(0,0,0,.55))}
-h1{font-family:Oswald,'Segoe UI',system-ui,sans-serif;font-size:30px;line-height:1.1;margin:0 0 6px;text-transform:uppercase;letter-spacing:1.5px;text-shadow:0 2px 6px rgba(0,0,0,.4)}
+.logo{display:block;width:190px;height:190px;object-fit:contain;background:#fff;padding:8px;margin:0 auto 14px;border-radius:24px;border:3px solid rgba(255,255,255,.9);box-shadow:0 8px 28px rgba(0,0,0,.5)}
+.sub{margin:0 0 4px;color:#ffd36b;font-size:13px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase}
+@media(max-width:600px){.logo{width:150px;height:150px}h1{font-size:25px!important}}
+h1{font-family:Oswald,'Segoe UI',system-ui,sans-serif;font-size:32px;line-height:1.1;margin:0 0 8px;text-transform:uppercase;letter-spacing:1.5px;text-shadow:0 2px 6px rgba(0,0,0,.4)}
 p{margin:0 0 24px;color:#ffd9b8;font-size:14px}
 a.card{display:flex;align-items:center;gap:16px;margin:12px 0;padding:18px 20px;border-radius:16px;text-decoration:none;color:#fff;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);transition:.15s}
 a.card:hover,a.card:active{background:rgba(255,255,255,.16);transform:translateY(-1px)}
@@ -639,6 +641,7 @@ a.card.last{border-color:#ffb066;box-shadow:0 0 0 2px rgba(255,176,102,.28)}
 <div class="box hub-wait">
   <img class="logo" src="@@LOGO@@" alt="Logo Thouaré-Loire UST Football">
   <h1>Tournoi Vétérans UST</h1>
+  <div class="sub">Thouaré-Loire UST Football</div>
   <p id="menuIntro">Choisissez le nombre d'équipes</p>
   <div id="hubSlot"></div>
 @@CARDS@@
