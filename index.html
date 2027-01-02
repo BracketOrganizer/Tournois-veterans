@@ -21565,7 +21565,7 @@ function refreshCurrentPage(){
 function checkMissing(){
   let box = document.getElementById('missingBox');
   if(!box){ box=document.createElement('div'); box.id='missingBox';
-    box.style.cssText='position:fixed;left:8px;right:8px;top:8px;z-index:900;padding:8px 12px;border-radius:8px;background:#c0281a;color:#fff;font-size:16px;font-weight:700;border:3px solid #fff;box-shadow:0 4px 18px rgba(0,0,0,.5);max-height:30vh;overflow:auto';
+    box.style.cssText='position:fixed;left:8px;right:8px;top:66px;z-index:9999;padding:8px 12px;border-radius:8px;background:#c0281a;color:#fff;font-size:16px;font-weight:700;border:3px solid #fff;box-shadow:0 4px 18px rgba(0,0,0,.5);max-height:30vh;overflow:auto';
     box.onclick=()=>{ box.dataset.off=box.dataset.sig; box.style.display='none'; };
     document.body.appendChild(box); }
   const msg=[];
@@ -21578,6 +21578,8 @@ function checkMissing(){
   }
   box.dataset.sig = msg.join('|');
   box.innerHTML = msg.join('<br>')+' ✕';
+  // sous le bandeau du haut (hauteur variable selon le téléphone)
+  box.style.top = (8+Math.max(0, ...[...document.querySelectorAll('.hdr')].map(h=>h.getBoundingClientRect().bottom)))+'px';
   box.style.display = msg.length && box.dataset.off!==box.dataset.sig ? 'block' : 'none';
 }
 // le chrono d'un nouveau match a été lancé après la saisie d'un autre score du même créneau
